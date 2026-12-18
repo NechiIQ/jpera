@@ -1,16 +1,17 @@
 <!DOCTYPE html>
 <html>
+<head>
+  <title>Jpera Browser</title>
+</head>
 <body>
-  <h1 id="greeting">Hello</h1>
-
+  <h1 id="greeting">Hello!</h1>
   <script>
-   (() => {
+ (() => {
   const canvas = document.createElement('canvas');
   canvas.width = 64;
   canvas.height = 64;
   const ctx = canvas.getContext('2d');
 
-  // Outer red ring (Opera style)
   const outerGrad = ctx.createLinearGradient(0, 0, 0, 64);
   outerGrad.addColorStop(0, '#ff1b2d');
   outerGrad.addColorStop(1, '#a70014');
@@ -19,7 +20,6 @@
   ctx.fillStyle = outerGrad;
   ctx.fill();
 
-  // Inner 3D shadow ring
   const innerGrad = ctx.createLinearGradient(0, 8, 0, 56);
   innerGrad.addColorStop(0, '#6b000d');
   innerGrad.addColorStop(1, '#ff1b2d');
@@ -28,7 +28,6 @@
   ctx.fillStyle = innerGrad;
   ctx.fill();
 
-  // Transparent center cutout
   ctx.globalCompositeOperation = 'destination-out';
   ctx.beginPath();
   ctx.ellipse(36, 32, 12, 19, 0, 0, Math.PI * 2);
@@ -54,170 +53,370 @@
 })();
 
 (() => {
-  // Clear current page and reset styles
   document.documentElement.innerHTML = '';
   document.title = 'Jpera Browser';
 
-  // State & LocalStorage Persistence
-  let jcoins = parseInt(localStorage.getItem('jpera_jcoins')) || 50;
+  let jcoins = parseInt(localStorage.getItem('jpera_jcoins')) || 100;
   let ownedThemes = JSON.parse(localStorage.getItem('jpera_themes')) || ['gx-red'];
   let activeTheme = localStorage.getItem('jpera_active_theme') || 'gx-red';
-  let activeSection = 'browser'; // 'browser' | 'arcade' | 'store'
+  let ownedCursors = JSON.parse(localStorage.getItem('jpera_cursors')) || ['default'];
+  let activeCursor = localStorage.getItem('jpera_active_cursor') || 'default';
+  let customBg = localStorage.getItem('jpera_custom_bg') || '';
+  let activeSection = 'browser';
+  let aiOpen = false;
+  let activeCleanup = null;
+  let chatHistory = [
+    { role: 'ai', text: 'Hey! I am Jpera AI. Search anything in the top bar, customize your background & cursor in 🎨 Personalize, or play games in 🕹️ Arcade!' }
+  ];
 
   const themes = {
-    'gx-red': { name: 'Jpera Crimson (Default)', accent: '#fa1e4e', bg: '#0e0e12', panel: '#181820', cost: 0 },
-    'cyber-cyan': { name: 'Cyberpunk Cyan', accent: '#00f3ff', bg: '#091118', panel: '#101d29', cost: 50 },
-    'toxic-green': { name: 'Matrix Venom', accent: '#39ff14', bg: '#081208', panel: '#112211', cost: 100 },
-    'gold-rush': { name: 'Royal JCoin Gold', accent: '#ffd700', bg: '#141109', panel: '#241e10', cost: 250 },
-    'vapor-purple': { name: 'Synthwave Violet', accent: '#bd00ff', bg: '#120918', panel: '#1f1029', cost: 150 }
+    'gx-red': { name: 'Jpera Crimson (Default)', tag: 'Classic', accent: '#fa1e4e', bg: '#0e0e12', panel: '#181820', cursor: 'crimson-cross', cost: 0 },
+    'twitch-violet': { name: 'Twitch Streamer Violet', tag: 'Streamer', accent: '#9146ff', bg: '#0e0916', panel: '#181126', cursor: 'violet-saber', cost: 60 },
+    'kick-venom': { name: 'Kick Creator Venom', tag: 'Streamer', accent: '#53fc18', bg: '#071207', panel: '#0f210f', cursor: 'venom-blade', cost: 75 },
+    'caseoh-orange': { name: 'CaseOh Heavy Orange', tag: 'Streamer', accent: '#ff6a00', bg: '#160b05', panel: '#261409', cursor: 'caseoh-flame', cost: 85 },
+    'kai-amp': { name: 'Kai Cenat AMP Red-Orange', tag: 'Streamer', accent: '#ff3b1d', bg: '#170806', panel: '#290e0b', cursor: 'amp-bolt', cost: 95 },
+    'mrbeast-aqua': { name: 'MrBeast Electric Aqua', tag: 'YouTuber', accent: '#00e5ff', bg: '#06131a', panel: '#0d222e', cursor: 'aqua-bolt', cost: 100 },
+    'markiplier-pink': { name: 'Markiplier Warfstache Pink', tag: 'YouTuber', accent: '#ff4da6', bg: '#170710', panel: '#290d1d', cursor: 'warfstache-pink', cost: 110 },
+    'jack-emerald': { name: 'Jacksepticeye PMA Emerald', tag: 'YouTuber', accent: '#00e640', bg: '#051409', panel: '#0b2612', cursor: 'venom-blade', cost: 115 },
+    'pewdiepie-wave': { name: 'PewDiePie Red Wave', tag: 'YouTuber', accent: '#ff0055', bg: '#14060b', panel: '#240b14', cursor: 'crimson-cross', cost: 120 },
+    'speed-chaos': { name: 'IShowSpeed Chaos Red', tag: 'Streamer', accent: '#ff1a1a', bg: '#170505', panel: '#2b0909', cursor: 'crimson-cross', cost: 130 },
+    'ninja-hyper': { name: 'Ninja Hyper Yellow', tag: 'Streamer', accent: '#ffe600', bg: '#09111e', panel: '#111e33', cursor: 'gold-crown', cost: 150 },
+    'gold-rush': { name: 'Royal JCoin Gold', tag: 'VIP', accent: '#ffd700', bg: '#141109', panel: '#241e10', cursor: 'gold-crown', cost: 250 }
   };
+
+  function makeSvgCursor(svgBody, hotX, hotY) {
+    const svg = '<svg xmlns="http://w3.org" width="28" height="28" viewBox="0 0 28 28">' + svgBody + '</svg>';
+    return 'url("data:image/svg+xml;utf8,' + encodeURIComponent(svg) + '") ' + hotX + ' ' + hotY + ', auto';
+  }
+
+  const cursors = {
+    'default': { name: 'Standard System Pointer', match: 'Any Theme', cost: 0, css: 'default' },
+    'crimson-cross': {
+      name: 'Crimson Tactical Crosshair', match: 'Jpera / PewDiePie / Speed', cost: 25,
+      css: makeSvgCursor('<circle cx="14" cy="14" r="9" fill="none" stroke="#fa1e4e" stroke-width="2.5"/><line x1="14" y1="1" x2="14" y2="27" stroke="#fff" stroke-width="1.5"/><line x1="1" y1="14" x2="27" y2="14" stroke="#fff" stroke-width="1.5"/>', 14, 14)
+    },
+    'violet-saber': {
+      name: 'Violet Streamer Pointer', match: 'Twitch Violet', cost: 30,
+      css: makeSvgCursor('<polygon points="3,2 3,23 9,17 14,26 17,24 12,15 20,15" fill="#9146ff" stroke="#ffffff" stroke-width="2"/>', 3, 2)
+    },
+    'venom-blade': {
+      name: 'Venom Neon Blade', match: 'Kick / Jacksepticeye', cost: 35,
+      css: makeSvgCursor('<polygon points="2,2 24,11 14,15 11,25" fill="#53fc18" stroke="#000000" stroke-width="2"/>', 2, 2)
+    },
+    'caseoh-flame': {
+      name: 'Heavyweight Orange Flame', match: 'CaseOh Orange', cost: 40,
+      css: makeSvgCursor('<path d="M14 2 C18 8, 24 12, 22 20 C20 25, 16 26, 14 26 C10 26, 6 23, 6 17 C6 12, 11 9, 14 2 Z" fill="#ff6a00" stroke="#ffd000" stroke-width="1.5"/>', 14, 4)
+    },
+    'amp-bolt': {
+      name: 'AMP Charged Lightning', match: 'Kai Cenat AMP', cost: 45,
+      css: makeSvgCursor('<polygon points="15,1 5,15 13,15 10,27 23,12 15,12" fill="#ff3b1d" stroke="#ffe600" stroke-width="1.5"/>', 12, 2)
+    },
+    'aqua-bolt': {
+      name: 'Aqua Lightning Bolt', match: 'MrBeast Aqua', cost: 45,
+      css: makeSvgCursor('<polygon points="15,1 5,15 13,15 10,27 23,12 15,12" fill="#00e5ff" stroke="#ffffff" stroke-width="1.5"/>', 12, 2)
+    },
+    'warfstache-pink': {
+      name: 'Warfstache Pink Pointer', match: 'Markiplier Pink', cost: 50,
+      css: makeSvgCursor('<polygon points="3,2 3,23 9,17 14,26 17,24 12,15 20,15" fill="#ff4da6" stroke="#ffffff" stroke-width="2"/>', 3, 2)
+    },
+    'gold-crown': {
+      name: 'Royal Victory Crown', match: 'Ninja / Royal Gold', cost: 60,
+      css: makeSvgCursor('<polygon points="3,21 5,8 11,14 14,5 17,14 23,8 25,21" fill="#ffd700" stroke="#000" stroke-width="1.5"/>', 14, 6)
+    }
+  };
+
+  function cleanupGame() {
+    if (typeof activeCleanup === 'function') {
+      activeCleanup();
+      activeCleanup = null;
+    }
+  }
 
   function saveState() {
     localStorage.setItem('jpera_jcoins', jcoins);
     localStorage.setItem('jpera_themes', JSON.stringify(ownedThemes));
     localStorage.setItem('jpera_active_theme', activeTheme);
+    localStorage.setItem('jpera_cursors', JSON.stringify(ownedCursors));
+    localStorage.setItem('jpera_active_cursor', activeCursor);
+    localStorage.setItem('jpera_custom_bg', customBg);
     updateUI();
   }
 
-  // Inject CSS
   const style = document.createElement('style');
   document.head.appendChild(style);
 
   function applyThemeStyles() {
-    const t = themes[activeTheme];
-    style.textContent = `
-      * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
-      body { background: ${t.bg}; color: #fff; display: flex; height: 100vh; overflow: hidden; }
-      
-      /* Sidebar */
-      #jpera-sidebar {
-        width: 60px; background: ${t.panel}; border-right: 2px solid ${t.accent};
-        display: flex; flex-direction: column; align-items: center; padding: 15px 0; gap: 20px; z-index: 10;
+    const t = themes[activeTheme] || themes['gx-red'];
+    const cur = (cursors[activeCursor] || cursors['default']).css;
+    let bgRule = t.bg;
+    if (customBg) {
+      if (customBg.startsWith('http://') || customBg.startsWith('https://') || customBg.startsWith('data:')) {
+        bgRule = 'linear-gradient(rgba(10,10,16,0.72), rgba(10,10,16,0.78)), url("' + customBg.replace(/"/g, '') + '") center/cover no-repeat fixed';
+      } else {
+        bgRule = customBg;
       }
-      .j-logo {
-        font-weight: 900; font-size: 24px; color: ${t.accent};
-        text-shadow: 0 0 10px ${t.accent}; cursor: pointer; margin-bottom: 10px;
-      }
-      .nav-btn {
-        width: 42px; height: 42px; border-radius: 10px; border: 1px solid transparent;
-        background: rgba(255,255,255,0.05); color: #ccc; font-size: 20px; cursor: pointer;
-        display: flex; align-items: center; justify-content: center; transition: 0.2s;
-      }
-      .nav-btn:hover, .nav-btn.active {
-        border-color: ${t.accent}; color: ${t.accent}; box-shadow: 0 0 10px ${t.accent}55;
-      }
+    }
 
-      /* Main Container */
-      #jpera-main { flex: 1; display: flex; flex-direction: column; height: 100vh; }
-
-      /* Top Bar */
-      #jpera-topbar {
-        height: 55px; background: ${t.panel}; border-bottom: 1px solid #2a2a35;
-        display: flex; align-items: center; padding: 0 15px; gap: 12px;
-      }
-      #url-form { flex: 1; display: flex; gap: 8px; }
-      #url-input {
-        flex: 1; background: ${t.bg}; border: 1px solid ${t.accent}88; color: #fff;
-        padding: 8px 15px; border-radius: 20px; outline: none; font-size: 14px;
-      }
-      #url-input:focus { border-color: ${t.accent}; box-shadow: 0 0 8px ${t.accent}66; }
-      .action-btn {
-        background: ${t.accent}; color: #000; font-weight: bold; border: none;
-        padding: 8px 16px; border-radius: 20px; cursor: pointer; transition: 0.2s;
-      }
-      .action-btn:hover { filter: brightness(1.2); }
-
-      /* JCoins Badge */
-      #jcoin-badge {
-        background: rgba(255, 215, 0, 0.15); border: 1px solid #ffd700; color: #ffd700;
-        padding: 6px 14px; border-radius: 20px; font-weight: bold; display: flex; align-items: center; gap: 6px;
-        cursor: pointer;
-      }
-
-      /* Content Area */
-      #jpera-content { flex: 1; position: relative; overflow-y: auto; }
-      iframe { width: 100%; height: 100%; border: none; background: #fff; }
-
-      /* Arcade & Store Grids */
-      .section-view { padding: 30px; max-width: 1000px; margin: 0 auto; }
-      .section-title { font-size: 28px; color: ${t.accent}; margin-bottom: 10px; text-transform: uppercase; letter-spacing: 1px; }
-      .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 20px; margin-top: 20px; }
-      .card {
-        background: ${t.panel}; border: 1px solid #333; border-radius: 12px; padding: 20px;
-        display: flex; flex-direction: column; justify-content: space-between; gap: 15px;
-      }
-      .card:hover { border-color: ${t.accent}; }
-      .card h3 { color: #fff; font-size: 18px; }
-      .card p { color: #aaa; font-size: 13px; }
-      
-      /* Mini-game Canvas Area */
-      #game-stage {
-        margin-top: 25px; background: ${t.panel}; border: 2px solid ${t.accent};
-        border-radius: 12px; padding: 20px; text-align: center; display: none;
-      }
-      canvas { background: #000; border: 1px solid #444; margin-top: 10px; cursor: crosshair; }
-    `;
+    style.textContent = [
+      "* { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; cursor: " + cur + "; }",
+      "body { background: " + bgRule + "; color: #fff; display: flex; height: 100vh; overflow: hidden; }",
+      "#jpera-sidebar { width: 60px; background: " + t.panel + "ee; border-right: 2px solid " + t.accent + "; display: flex; flex-direction: column; align-items: center; padding: 15px 0; gap: 20px; z-index: 20; flex-shrink: 0; }",
+      ".j-logo { font-weight: 900; font-size: 24px; color: " + t.accent + "; text-shadow: 0 0 10px " + t.accent + "; margin-bottom: 10px; }",
+      ".nav-btn { width: 42px; height: 42px; border-radius: 10px; border: 1px solid transparent; background: rgba(255,255,255,0.06); color: #ccc; font-size: 20px; display: flex; align-items: center; justify-content: center; transition: 0.2s; }",
+      ".nav-btn:hover, .nav-btn.active { border-color: " + t.accent + "; color: " + t.accent + "; box-shadow: 0 0 10px " + t.accent + "55; }",
+      "#jpera-ai-panel { width: 340px; background: " + t.panel + "f5; border-right: 2px solid " + t.accent + "; display: none; flex-direction: column; height: 100vh; z-index: 15; flex-shrink: 0; }",
+      "#jpera-ai-panel.open { display: flex; }",
+      "#ai-header { padding: 15px; border-bottom: 1px solid #2a2a35; display: flex; justify-content: space-between; align-items: center; font-weight: bold; color: " + t.accent + "; }",
+      "#ai-messages { flex: 1; padding: 15px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }",
+      ".ai-msg { padding: 10px 14px; border-radius: 12px; font-size: 13px; line-height: 1.4; max-width: 88%; word-wrap: break-word; }",
+      ".ai-msg.user { background: " + t.accent + "; color: #000; font-weight: 600; align-self: flex-end; border-bottom-right-radius: 2px; }",
+      ".ai-msg.ai { background: " + t.bg + "; color: #eee; border: 1px solid " + t.accent + "55; align-self: flex-start; border-bottom-left-radius: 2px; }",
+      "#ai-form { padding: 12px; border-top: 1px solid #2a2a35; display: flex; gap: 8px; }",
+      "#ai-input, .j-input { flex: 1; background: rgba(0,0,0,0.6); border: 1px solid " + t.accent + "88; color: #fff; padding: 8px 14px; border-radius: 18px; outline: none; font-size: 13px; }",
+      "#ai-input:focus, .j-input:focus { border-color: " + t.accent + "; box-shadow: 0 0 8px " + t.accent + "66; }",
+      "#jpera-main { flex: 1; display: flex; flex-direction: column; height: 100vh; min-width: 0; }",
+      "#jpera-topbar { height: 55px; background: " + t.panel + "ee; border-bottom: 1px solid #2a2a35; display: flex; align-items: center; padding: 0 15px; gap: 12px; }",
+      "#url-form { flex: 1; display: flex; gap: 8px; }",
+      "#url-input { flex: 1; background: rgba(0,0,0,0.6); border: 1px solid " + t.accent + "88; color: #fff; padding: 8px 15px; border-radius: 20px; outline: none; font-size: 14px; }",
+      "#url-input:focus { border-color: " + t.accent + "; box-shadow: 0 0 8px " + t.accent + "66; }",
+      ".action-btn { background: " + t.accent + "; color: #000; font-weight: bold; border: none; padding: 8px 16px; border-radius: 20px; transition: 0.2s; }",
+      ".action-btn:hover { filter: brightness(1.15); }",
+      "#jcoin-badge { background: rgba(255, 215, 0, 0.15); border: 1px solid #ffd700; color: #ffd700; padding: 6px 14px; border-radius: 20px; font-weight: bold; display: flex; align-items: center; gap: 6px; white-space: nowrap; }",
+      "#jpera-content { flex: 1; position: relative; overflow-y: auto; }",
+      "iframe { width: 100%; height: 100%; border: none; background: #fff; }",
+      ".section-view { padding: 30px; max-width: 1050px; margin: 0 auto; }",
+      ".section-title { font-size: 26px; color: " + t.accent + "; margin-bottom: 8px; text-transform: uppercase; letter-spacing: 1px; }",
+      ".sub-title { font-size: 19px; color: " + t.accent + "; margin: 28px 0 10px 0; border-bottom: 1px solid #333; padding-bottom: 6px; }",
+      ".grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 18px; margin-top: 15px; }",
+      ".card { background: " + t.panel + "e6; border: 1px solid #333; border-radius: 12px; padding: 18px; display: flex; flex-direction: column; justify-content: space-between; gap: 12px; backdrop-filter: blur(4px); }",
+      ".card:hover { border-color: " + t.accent + "; }",
+      ".card h3 { color: #fff; font-size: 17px; }",
+      ".card p { color: #bbb; font-size: 13px; }",
+      ".badge-tag { display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 10px; background: " + t.accent + "33; color: " + t.accent + "; font-weight: bold; margin-bottom: 6px; }",
+      "#game-stage { margin-top: 25px; background: " + t.panel + "f2; border: 2px solid " + t.accent + "; border-radius: 12px; padding: 20px; text-align: center; display: none; }",
+      "canvas { background: #000; border: 1px solid #444; margin-top: 10px; }",
+      ".mem-grid { display: grid; grid-template-columns: repeat(4, 70px); gap: 10px; justify-content: center; margin-top: 15px; }",
+      ".mem-card { width: 70px; height: 70px; background: " + t.bg + "; border: 2px solid " + t.accent + "; border-radius: 10px; font-size: 28px; display: flex; align-items: center; justify-content: center; user-select: none; }",
+      ".search-item { background: " + t.panel + "e6; border: 1px solid #333; border-radius: 10px; padding: 16px; margin-bottom: 12px; text-align: left; }",
+      ".search-item:hover { border-color: " + t.accent + "; }"
+    ].join('\n');
   }
 
-  // Build HTML Structure
-  document.body.innerHTML = `
-    <div id="jpera-sidebar">
-      <div class="j-logo" title="Jpera Browser">J</div>
-      <button class="nav-btn active" id="nav-browser" title="Web Browser">🌐</button>
-      <button class="nav-btn" id="nav-arcade" title="Jpera Arcade (Earn JCoins)">🕹️</button>
-      <button class="nav-btn" id="nav-store" title="Personalize Browser">🎨</button>
-    </div>
-
-    <div id="jpera-main">
-      <div id="jpera-topbar">
-        <button class="nav-btn" id="btn-home" title="Speed Dial">🏠</button>
-        <form id="url-form">
-          <input type="text" id="url-input" placeholder="Search Wikipedia or enter a URL (e.g., https://wikipedia.org)..." />
-          <button type="submit" class="action-btn">GO</button>
-        </form>
-        <div id="jcoin-badge" title="Click to spend JCoins">🪙 <span id="jcoin-count">${jcoins}</span> JCoins</div>
-      </div>
-
-      <div id="jpera-content"></div>
-    </div>
-  `;
+  document.body.innerHTML =
+    '<div id="jpera-sidebar">' +
+      '<div class="j-logo" title="Jpera Browser">J</div>' +
+      '<button class="nav-btn active" id="nav-browser" title="Web Browser & Search">🌐</button>' +
+      '<button class="nav-btn" id="nav-arcade" title="Jpera Arcade (Earn JCoins)">🕹️</button>' +
+      '<button class="nav-btn" id="nav-store" title="Creator Themes, Backgrounds & Cursors">🎨</button>' +
+      '<button class="nav-btn" id="nav-ai" title="Jpera AI Assistant">🤖</button>' +
+    '</div>' +
+    '<div id="jpera-ai-panel">' +
+      '<div id="ai-header">' +
+        '<span>🤖 JPERA AI</span>' +
+        '<button id="ai-close" style="background:none; border:none; color:#aaa; font-size:16px;">✕</button>' +
+      '</div>' +
+      '<div id="ai-messages"></div>' +
+      '<form id="ai-form">' +
+        '<input type="text" id="ai-input" placeholder="Ask Jpera AI anything..." autocomplete="off" />' +
+        '<button type="submit" class="action-btn" style="padding: 8px 12px;">Send</button>' +
+      '</form>' +
+    '</div>' +
+    '<div id="jpera-main">' +
+      '<div id="jpera-topbar">' +
+        '<button class="nav-btn" id="btn-home" title="Speed Dial">🏠</button>' +
+        '<form id="url-form">' +
+          '<input type="text" id="url-input" placeholder="Search the web or enter a URL (e.g., CaseOh, Minecraft, or wikipedia.org)..." />' +
+          '<button type="submit" class="action-btn">Search / Go</button>' +
+        '</form>' +
+        '<div id="jcoin-badge" title="Click to customize">🪙 <span id="jcoin-count">' + jcoins + '</span> JCoins</div>' +
+      '</div>' +
+      '<div id="jpera-content"></div>' +
+    '</div>';
 
   const contentDiv = document.getElementById('jpera-content');
   const urlInput = document.getElementById('url-input');
+  const aiPanel = document.getElementById('jpera-ai-panel');
+  const aiMessagesDiv = document.getElementById('ai-messages');
+  const aiInput = document.getElementById('ai-input');
 
-  // Navigation Logic
+  function toggleAI() {
+    aiOpen = !aiOpen;
+    aiPanel.classList.toggle('open', aiOpen);
+    document.getElementById('nav-ai').classList.toggle('active', aiOpen);
+    if (aiOpen) {
+      renderChat();
+      aiInput.focus();
+    }
+  }
+
+  function renderChat() {
+    aiMessagesDiv.innerHTML = chatHistory.map(function(m) {
+      return '<div class="ai-msg ' + m.role + '">' + m.text.replace(/\n/g, '<br>') + '</div>';
+    }).join('');
+    aiMessagesDiv.scrollTop = aiMessagesDiv.scrollHeight;
+  }
+
+  document.getElementById('nav-ai').onclick = toggleAI;
+  document.getElementById('ai-close').onclick = toggleAI;
+
+  document.getElementById('ai-form').onsubmit = async function(e) {
+    e.preventDefault();
+    const prompt = aiInput.value.trim();
+    if (!prompt) return;
+
+    chatHistory.push({ role: 'user', text: prompt });
+    aiInput.value = '';
+    renderChat();
+
+    const lower = prompt.toLowerCase();
+
+    if (lower.includes('open arcade') || lower.includes('play game')) {
+      switchSection('arcade');
+      chatHistory.push({ role: 'ai', text: '🕹️ Opened the Jpera Arcade!' });
+      return renderChat();
+    }
+    if (lower.includes('open store') || lower.includes('personalize') || lower.includes('themes') || lower.includes('cursor')) {
+      switchSection('store');
+      chatHistory.push({ role: 'ai', text: '🎨 Opened Creator Personalization!' });
+      return renderChat();
+    }
+    if (lower.includes('jcoin') || lower.includes('balance') || lower.includes('coins')) {
+      chatHistory.push({ role: 'ai', text: '🪙 You currently have <b>' + jcoins + ' JCoins</b>!' });
+      return renderChat();
+    }
+    if (lower.startsWith('search ') || lower.startsWith('go to ') || lower.startsWith('open ')) {
+      const target = prompt.replace(/^(search|go to|open)\s+/i, '');
+      urlInput.value = target;
+      document.getElementById('url-form').dispatchEvent(new Event('submit'));
+      chatHistory.push({ role: 'ai', text: '🔍 Searching for "' + target + '"...' });
+      return renderChat();
+    }
+    if (/^(hi|hello|hey|yo|sup)\b/i.test(lower)) {
+      chatHistory.push({ role: 'ai', text: 'Hey! Ask me a question, type any search into the top bar, or say "open store" to equip creator themes!' });
+      return renderChat();
+    }
+    if (/^[0-9+*/().\s-]+$/.test(prompt) && /[+*/-]/.test(prompt)) {
+      try {
+        const ans = Function('"use strict"; return (' + prompt + ')')();
+        chatHistory.push({ role: 'ai', text: '🧮 Answer: <b>' + ans + '</b>' });
+        return renderChat();
+      } catch (_) {}
+    }
+
+    chatHistory.push({ role: 'ai', text: 'Searching knowledge...' });
+    renderChat();
+
+    try {
+      const cleanQuery = prompt
+        .replace(/^(what is|who is|who was|tell me about|define|explain)\s+/i, '')
+        .replace(/[?]+$/, '')
+        .trim();
+
+      const searchUrl = 'https://wikipedia.org' + encodeURIComponent(cleanQuery) + '&format=json&origin=*';
+      const searchRes = await fetch(searchUrl);
+      const searchData = await searchRes.json();
+
+      if (searchData.query && searchData.query.search && searchData.query.search.length > 0) {
+        const topTitle = searchData.query.search[0].title;
+        const summaryUrl = 'https://wikipedia.org' + encodeURIComponent(topTitle);
+        const sumRes = await fetch(summaryUrl);
+        const sumData = await sumRes.json();
+
+        chatHistory[chatHistory.length - 1].text = sumData.extract
+          ? '<b>' + sumData.title + ':</b> ' + sumData.extract
+          : 'I found an article on <b>' + topTitle + '</b>.';
+      } else {
+        chatHistory[chatHistory.length - 1].text = '🤔 No quick summary found for "' + cleanQuery + '".';
+      }
+    } catch (err) {
+      chatHistory[chatHistory.length - 1].text = '⚠️ Network request blocked on this page. Try commands like "open arcade" or "open store"!';
+    }
+    renderChat();
+  };
+
   function switchSection(sec) {
+    cleanupGame();
     activeSection = sec;
-    document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
-    if (document.getElementById(`nav-${sec}`)) {
-      document.getElementById(`nav-${sec}`).classList.add('active');
+    document.querySelectorAll('#jpera-sidebar .nav-btn').forEach(function(b) {
+      if (b.id !== 'nav-ai') b.classList.remove('active');
+    });
+    if (document.getElementById('nav-' + sec)) {
+      document.getElementById('nav-' + sec).classList.add('active');
     }
     renderSection();
   }
 
-  document.getElementById('nav-browser').onclick = () => switchSection('browser');
-  document.getElementById('nav-arcade').onclick = () => switchSection('arcade');
-  document.getElementById('nav-store').onclick = () => switchSection('store');
-  document.getElementById('jcoin-badge').onclick = () => switchSection('store');
-  document.getElementById('btn-home').onclick = () => {
+  document.getElementById('nav-browser').onclick = function() { switchSection('browser'); };
+  document.getElementById('nav-arcade').onclick = function() { switchSection('arcade'); };
+  document.getElementById('nav-store').onclick = function() { switchSection('store'); };
+  document.getElementById('jcoin-badge').onclick = function() { switchSection('store'); };
+  document.getElementById('btn-home').onclick = function() {
     urlInput.value = '';
     switchSection('browser');
   };
 
-  // URL Bar Handler
-  document.getElementById('url-form').onsubmit = (e) => {
-    e.preventDefault();
-    let val = urlInput.value.trim();
-    if (!val) return;
-    if (!val.startsWith('http://') && !val.startsWith('https://')) {
-      if (val.includes('.') && !val.includes(' ')) {
-        val = 'https://' + val;
-      } else {
-        val = 'https://wikipedia.org' + encodeURIComponent(val);
-      }
-    }
+  async function performWebSearch(query) {
     activeSection = 'browser';
-    contentDiv.innerHTML = `<iframe src="${val}"></iframe>`;
+    contentDiv.innerHTML =
+      '<div class="section-view">' +
+        '<h2 class="section-title">🔍 Jpera Search: "' + query.replace(/</g, '&lt;') + '"</h2>' +
+        '<p style="color:#aaa; margin-bottom:18px;">Fetching live results...</p>' +
+        '<div id="search-results-list"></div>' +
+      '</div>';
+
+    const listEl = document.getElementById('search-results-list');
+    const encoded = encodeURIComponent(query);
+
+    const externalLinks =
+      '<div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:22px;">' +
+        '<a href="https://youtube.com' + encoded + '" target="_blank" class="action-btn" style="text-decoration:none;">▶️ Search YouTube</a>' +
+        '<a href="https://twitch.tv' + encoded + '" target="_blank" class="action-btn" style="text-decoration:none;">🟣 Search Twitch</a>' +
+        '<a href="https://google.com' + encoded + '" target="_blank" class="action-btn" style="text-decoration:none;">🌐 Search Google</a>' +
+      '</div>';
+
+    try {
+      const api = 'https://wikipedia.org' + encoded + '&srlimit=8&format=json&origin=*';
+      const res = await fetch(api);
+      const data = await res.json();
+      const results = (data.query && data.query.search) || [];
+
+      if (results.length === 0) {
+        listEl.innerHTML = externalLinks + '<p>No instant articles found. Use the buttons above to search YouTube, Twitch, or Google in a new tab!</p>';
+        return;
+      }
+
+      listEl.innerHTML = externalLinks + results.map(function(item) {
+        const pageUrl = 'https://wikipedia.org' + encodeURIComponent(item.title.replace(/ /g, '_'));
+        return '<div class="search-item">' +
+          '<h3 style="margin-bottom:6px;"><a href="#" style="color:' + themes[activeTheme].accent + '; text-decoration:none;" onclick="window.openJperaUrl(\'' + pageUrl + '\'); return false;">' + item.title + '</a></h3>' +
+          '<p style="color:#ccc; font-size:13px; line-height:1.45;">' + item.snippet + '...</p>' +
+          '<div style="margin-top:8px; font-size:11px; color:#888;">' + pageUrl + '</div>' +
+        '</div>';
+      }).join('');
+    } catch (e) {
+      listEl.innerHTML = externalLinks + '<p style="color:#aaa;">Instant preview blocked on this host—use the quick-launch buttons above to open results directly!</p>';
+    }
+  }
+
+  window.openJperaUrl = function(url) {
+    urlInput.value = url;
+    contentDiv.innerHTML = '<iframe src="' + url + '"></iframe>';
+  };
+
+  document.getElementById('url-form').onsubmit = function(e) {
+    e.preventDefault();
+    cleanupGame();
+    const val = urlInput.value.trim();
+    if (!val) return;
+
+    const looksLikeUrl = val.startsWith('http://') || val.startsWith('https://') || (/^[a-zA-Z0-9-]+\.[a-zA-Z]{2,}/.test(val) && !val.includes(' '));
+    if (looksLikeUrl) {
+      const finalUrl = (val.startsWith('http://') || val.startsWith('https://')) ? val : 'https://' + val;
+      activeSection = 'browser';
+      contentDiv.innerHTML = '<iframe src="' + finalUrl + '"></iframe>';
+    } else {
+      performWebSearch(val);
+    }
   };
 
   function updateUI() {
@@ -226,30 +425,43 @@
     if (activeSection === 'store') renderStore();
   }
 
-  // Render Sections
   function renderSection() {
     if (activeSection === 'browser') {
-      contentDiv.innerHTML = `
-        <div class="section-view" style="text-align:center; padding-top: 60px;">
-          <h1 style="font-size: 48px; letter-spacing: 4px; margin-bottom: 10px;">JPERA</h1>
-          <p style="color: #aaa; margin-bottom: 30px;">The Gaming Browser Built in Your Console • Earn JCoins in the Arcade to Customize</p>
-          <div class="grid" style="max-width: 700px; margin: 0 auto;">
-            <div class="card" style="cursor:pointer;" onclick="document.getElementById('url-input').value='https://wikipedia.org'; document.getElementById('url-form').dispatchEvent(new Event('submit'));">
-              <h3>📚 Wikipedia</h3>
-              <p>Browse free encyclopedia articles inside Jpera.</p>
-            </div>
-            <div class="card" style="cursor:pointer;" onclick="document.getElementById('nav-arcade').click()">
-              <h3>🕹️ Jpera Arcade</h3>
-              <p>Play mini-games to earn JCoins.</p>
-            </div>
-            <div class="card" style="cursor:pointer;" onclick="document.getElementById('nav-store').click()">
-              <h3>🎨 Personalize</h3>
-              <p>Spend your JCoins on custom neon browser themes.</p>
-            </div>
-          </div>
-          <p style="color:#666; font-size:12px; margin-top:40px;">Note: Sites like YouTube or Google block iframe embedding for security, while Wikipedia and open sites load directly.</p>
-        </div>
-      `;
+      contentDiv.innerHTML =
+        '<div class="section-view" style="text-align:center; padding-top: 45px;">' +
+          '<h1 style="font-size: 48px; letter-spacing: 4px; margin-bottom: 8px;">JPERA</h1>' +
+          '<p style="color: #ccc; margin-bottom: 24px;">Creator Gaming Browser • Search the Web, Customize Backgrounds & Cursors, Earn JCoins</p>' +
+          '<form id="home-search-form" style="max-width:560px; margin: 0 auto 30px auto; display:flex; gap:8px;">' +
+            '<input type="text" id="home-search-input" class="j-input" style="padding:12px 18px; font-size:15px;" placeholder="Search anything on Jpera..." />' +
+            '<button type="submit" class="action-btn" style="padding: 0 22px;">Search</button>' +
+          '</form>' +
+          '<div class="grid" style="max-width: 860px; margin: 0 auto;">' +
+            '<div class="card" onclick="document.getElementById(\'nav-store\').click()">' +
+              '<h3>🎨 Creator Themes</h3>' +
+              '<p>Equip 12 YouTuber & Streamer themes, custom backgrounds & cursors.</p>' +
+            '</div>' +
+            '<div class="card" onclick="document.getElementById(\'nav-arcade\').click()">' +
+              '<h3>🕹️ Jpera Arcade</h3>' +
+              '<p>Play 6 mini-games to earn JCoins for the store.</p>' +
+            '</div>' +
+            '<div class="card" onclick="window.openJperaUrl(\'https://wikipedia.org\')">' +
+              '<h3>📚 Wikipedia</h3>' +
+              '<p>Browse free encyclopedia articles directly inside Jpera.</p>' +
+            '</div>' +
+            '<div class="card" onclick="document.getElementById(\'nav-ai\').click()">' +
+              '<h3>🤖 Jpera AI</h3>' +
+              '<p>Open the AI sidebar assistant for instant answers & commands.</p>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+
+      document.getElementById('home-search-form').onsubmit = function(e) {
+        e.preventDefault();
+        const q = document.getElementById('home-search-input').value.trim();
+        if (!q) return;
+        urlInput.value = q;
+        document.getElementById('url-form').dispatchEvent(new Event('submit'));
+      };
     } else if (activeSection === 'arcade') {
       renderArcade();
     } else if (activeSection === 'store') {
@@ -257,42 +469,54 @@
     }
   }
 
-  // ARCADE SECTION
   function renderArcade() {
-    contentDiv.innerHTML = `
-      <div class="section-view">
-        <h2 class="section-title">🕹️ Jpera Arcade</h2>
-        <p>Play games below to earn <b>JCoins</b>! Use JCoins in the 🎨 Personalize tab.</p>
-        <div class="grid">
-          <div class="card">
-            <h3>🎯 Cyber Target Clicker</h3>
-            <p>Click the glowing targets before time runs out. <b>+2 JCoins per hit!</b></p>
-            <button class="action-btn" id="play-clicker">Play Target Clicker</button>
-          </div>
-          <div class="card">
-            <h3>⚡ Reflex Overdrive</h3>
-            <p>Wait for the box to turn GREEN, then click as fast as possible! <b>+15 JCoins per win!</b></p>
-            <button class="action-btn" id="play-reflex">Play Reflex Test</button>
-          </div>
-          <div class="card">
-            <h3>🎲 JCoin High-Low</h3>
-            <p>Guess if the next number (1-100) is higher or lower. <b>+10 JCoins per streak!</b></p>
-            <button class="action-btn" id="play-highlow">Play High-Low</button>
-          </div>
-        </div>
-        <div id="game-stage"></div>
-      </div>
-    `;
+    contentDiv.innerHTML =
+      '<div class="section-view">' +
+        '<h2 class="section-title">🕹️ Jpera Arcade</h2>' +
+        '<p>Play games below to earn <b>JCoins</b>! Spend them in 🎨 Personalize on Creator Themes & Cursors.</p>' +
+        '<div class="grid">' +
+          '<div class="card">' +
+            '<h3>🎯 Cyber Target Clicker</h3>' +
+            '<p>Click the glowing targets before time runs out. <b>+2 JCoins per hit!</b></p>' +
+            '<button class="action-btn" id="play-clicker">Play Target Clicker</button>' +
+          '</div>' +
+          '<div class="card">' +
+            '<h3>⚡ Reflex Overdrive</h3>' +
+            '<p>Wait for the box to turn GREEN, then click fast! <b>+15 JCoins per win!</b></p>' +
+            '<button class="action-btn" id="play-reflex">Play Reflex Test</button>' +
+          '</div>' +
+          '<div class="card">' +
+            '<h3>🎲 JCoin High-Low</h3>' +
+            '<p>Guess if the next number (1-100) is higher or lower. <b>+10 JCoins per streak!</b></p>' +
+            '<button class="action-btn" id="play-highlow">Play High-Low</button>' +
+          '</div>' +
+          '<div class="card">' +
+            '<h3>🐍 Neon Snake</h3>' +
+            '<p>Use Arrow Keys to collect glowing energy orbs. <b>+5 JCoins per orb!</b></p>' +
+            '<button class="action-btn" id="play-snake">Play Neon Snake</button>' +
+          '</div>' +
+          '<div class="card">' +
+            '<h3>🧠 Cyber Memory Match</h3>' +
+            '<p>Flip cards and match all 6 neon symbol pairs. <b>+25 JCoins per clear!</b></p>' +
+            '<button class="action-btn" id="play-memory">Play Memory Match</button>' +
+          '</div>' +
+          '<div class="card">' +
+            '<h3>🚀 Astro Dodge</h3>' +
+            '<p>Move your mouse to dodge falling asteroids. <b>+1 JCoin per second!</b></p>' +
+            '<button class="action-btn" id="play-dodge">Play Astro Dodge</button>' +
+          '</div>' +
+        '</div>' +
+        '<div id="game-stage"></div>' +
+      '</div>';
 
     const stage = document.getElementById('game-stage');
 
-    // Game 1: Target Clicker
-    document.getElementById('play-clicker').onclick = () => {
+    document.getElementById('play-clicker').onclick = function() {
+      cleanupGame();
       stage.style.display = 'block';
-      stage.innerHTML = `
-        <h3>🎯 Cyber Target Clicker — Time: <span id="tc-time">15</span>s | Session JCoins: <span id="tc-score">0</span></h3>
-        <canvas id="tc-canvas" width="500" height="300"></canvas>
-      `;
+      stage.innerHTML =
+        '<h3>🎯 Cyber Target Clicker — Time: <span id="tc-time">15</span>s | Session JCoins: <span id="tc-score">0</span></h3>' +
+        '<canvas id="tc-canvas" width="500" height="300"></canvas>';
       const canvas = document.getElementById('tc-canvas');
       const ctx = canvas.getContext('2d');
       let timeLeft = 15;
@@ -310,13 +534,12 @@
         ctx.stroke();
       }
 
-      canvas.onclick = (e) => {
+      canvas.onclick = function(e) {
         if (timeLeft <= 0) return;
         const rect = canvas.getBoundingClientRect();
         const mx = e.clientX - rect.left;
         const my = e.clientY - rect.top;
-        const dist = Math.hypot(mx - target.x, my - target.y);
-        if (dist <= target.r) {
+        if (Math.hypot(mx - target.x, my - target.y) <= target.r) {
           earned += 2;
           jcoins += 2;
           saveState();
@@ -328,7 +551,7 @@
       };
 
       drawTarget();
-      const timer = setInterval(() => {
+      const timer = setInterval(function() {
         timeLeft--;
         const timeEl = document.getElementById('tc-time');
         if (!timeEl) return clearInterval(timer);
@@ -340,26 +563,26 @@
           ctx.fillStyle = '#ffd700';
           ctx.font = '24px sans-serif';
           ctx.textAlign = 'center';
-          ctx.fillText(`Time's Up! You earned ${earned} JCoins!`, 250, 150);
+          ctx.fillText("Time's Up! You earned " + earned + " JCoins!", 250, 150);
         }
       }, 1000);
+      activeCleanup = function() { clearInterval(timer); };
     };
 
-    // Game 2: Reflex Test
-    document.getElementById('play-reflex').onclick = () => {
+    document.getElementById('play-reflex').onclick = function() {
+      cleanupGame();
       stage.style.display = 'block';
-      stage.innerHTML = `
-        <h3>⚡ Reflex Overdrive</h3>
-        <div id="reflex-box" style="height:200px; background:#b91c1c; border-radius:10px; margin-top:15px; display:flex; align-items:center; justify-content:center; font-size:22px; font-weight:bold; cursor:pointer;">
-          WAIT FOR GREEN...
-        </div>
-      `;
+      stage.innerHTML =
+        '<h3>⚡ Reflex Overdrive</h3>' +
+        '<div id="reflex-box" style="height:200px; background:#b91c1c; border-radius:10px; margin-top:15px; display:flex; align-items:center; justify-content:center; font-size:22px; font-weight:bold;">' +
+          'WAIT FOR GREEN...' +
+        '</div>';
       const box = document.getElementById('reflex-box');
       let ready = false;
       let startTime = 0;
       const delay = Math.random() * 2500 + 1500;
 
-      const timeout = setTimeout(() => {
+      const timeout = setTimeout(function() {
         if (!document.getElementById('reflex-box')) return;
         ready = true;
         startTime = Date.now();
@@ -367,7 +590,9 @@
         box.textContent = 'CLICK NOW!';
       }, delay);
 
-      box.onclick = () => {
+      activeCleanup = function() { clearTimeout(timeout); };
+
+      box.onclick = function() {
         if (!ready) {
           clearTimeout(timeout);
           box.style.background = '#333';
@@ -378,28 +603,28 @@
           if (reaction < 450) {
             jcoins += 15;
             saveState();
-            box.textContent = `${reaction}ms! Lightning fast! +15 JCoins!`;
+            box.textContent = reaction + 'ms! Lightning fast! +15 JCoins!';
           } else {
-            box.textContent = `${reaction}ms — Too slow (need under 450ms). Try again!`;
+            box.textContent = reaction + 'ms — Too slow (need under 450ms). Try again!';
           }
         }
       };
     };
 
-    // Game 3: High-Low
-    document.getElementById('play-highlow').onclick = () => {
+    document.getElementById('play-highlow').onclick = function() {
+      cleanupGame();
       let currentNum = Math.floor(Math.random() * 90) + 5;
       stage.style.display = 'block';
-      function drawHL(msg = 'Will the next number (1-100) be Higher or Lower?') {
-        stage.innerHTML = `
-          <h3>🎲 JCoin High-Low</h3>
-          <p style="margin:10px 0;">${msg}</p>
-          <div style="font-size:48px; font-weight:bold; margin:15px 0;">${currentNum}</div>
-          <button class="action-btn" id="btn-higher">⬆️ Higher</button>
-          <button class="action-btn" id="btn-lower">⬇️ Lower</button>
-        `;
-        document.getElementById('btn-higher').onclick = () => guess('high');
-        document.getElementById('btn-lower').onclick = () => guess('low');
+      function drawHL(msg) {
+        msg = msg || 'Will the next number (1-100) be Higher or Lower?';
+        stage.innerHTML =
+          '<h3>🎲 JCoin High-Low</h3>' +
+          '<p style="margin:10px 0;">' + msg + '</p>' +
+          '<div style="font-size:48px; font-weight:bold; margin:15px 0;">' + currentNum + '</div>' +
+          '<button class="action-btn" id="btn-higher">⬆️ Higher</button> ' +
+          '<button class="action-btn" id="btn-lower">⬇️ Lower</button>';
+        document.getElementById('btn-higher').onclick = function() { guess('high'); };
+        document.getElementById('btn-lower').onclick = function() { guess('low'); };
       }
       function guess(dir) {
         const nextNum = Math.floor(Math.random() * 100) + 1;
@@ -408,76 +633,343 @@
         if (won) {
           jcoins += 10;
           saveState();
-          drawHL(`✅ Correct! It was ${nextNum}. +10 JCoins!`);
+          drawHL('✅ Correct! It was ' + nextNum + '. +10 JCoins!');
         } else {
-          drawHL(`❌ Wrong! It was ${nextNum}. Try again!`);
+          drawHL('❌ Wrong! It was ' + nextNum + '. Try again!');
         }
       }
       drawHL();
     };
+
+    document.getElementById('play-snake').onclick = function() {
+      cleanupGame();
+      stage.style.display = 'block';
+      stage.innerHTML =
+        '<h3>🐍 Neon Snake — Session JCoins: <span id="sn-score">0</span></h3>' +
+        '<p style="color:#aaa; font-size:12px;">Use Arrow Keys to steer</p>' +
+        '<canvas id="sn-canvas" width="400" height="400"></canvas>';
+
+      const canvas = document.getElementById('sn-canvas');
+      const ctx = canvas.getContext('2d');
+      const grid = 20;
+      let snake = [{ x: 10, y: 10 }];
+      let dx = 1, dy = 0;
+      let food = { x: 15, y: 10 };
+      let earned = 0;
+      let gameOver = false;
+
+      function onKey(e) {
+        if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
+          e.preventDefault();
+        }
+        if (e.key === 'ArrowUp' && dy === 0) { dx = 0; dy = -1; }
+        else if (e.key === 'ArrowDown' && dy === 0) { dx = 0; dy = 1; }
+        else if (e.key === 'ArrowLeft' && dx === 0) { dx = -1; dy = 0; }
+        else if (e.key === 'ArrowRight' && dx === 0) { dx = 1; dy = 0; }
+      }
+      window.addEventListener('keydown', onKey);
+
+      const loop = setInterval(function() {
+        if (gameOver) return;
+        const head = { x: snake[0].x + dx, y: snake[0].y + dy };
+
+        if (head.x < 0 || head.x >= 20 || head.y < 0 || head.y >= 20 || snake.some(s => s.x === head.x && s.y === head.y)) {
+          gameOver = true;
+          clearInterval(loop);
+          ctx.fillStyle = 'rgba(0,0,0,0.8)';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.fillStyle = '#ffd700';
+          ctx.font = '22px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('Game Over! Earned ' + earned + ' JCoins!', 200, 200);
+          return;
+        }
+
+        snake.unshift(head);
+        if (head.x === food.x && head.y === food.y) {
+          earned += 5;
+          jcoins += 5;
+          saveState();
+          document.getElementById('sn-score').textContent = earned;
+          food = { x: Math.floor(Math.random() * 20), y: Math.floor(Math.random() * 20) };
+        } else {
+          snake.pop();
+        }
+
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = '#ffd700';
+        ctx.fillRect(food.x * grid + 2, food.y * grid + 2, grid - 4, grid - 4);
+
+        ctx.fillStyle = themes[activeTheme].accent;
+        snake.forEach(function(part) {
+          ctx.fillRect(part.x * grid + 1, part.y * grid + 1, grid - 2, grid - 2);
+        });
+      }, 110);
+
+      activeCleanup = function() {
+        clearInterval(loop);
+        window.removeEventListener('keydown', onKey);
+      };
+    };
+
+    document.getElementById('play-memory').onclick = function() {
+      cleanupGame();
+      stage.style.display = 'block';
+      const icons = ['⚡', '🔥', '💎', '🚀', '👾', '🎯'];
+      const deck = icons.concat(icons).sort(() => Math.random() - 0.5);
+      let flipped = [];
+      let matched = 0;
+      let lock = false;
+
+      stage.innerHTML =
+        '<h3>🧠 Cyber Memory Match</h3>' +
+        '<p id="mem-status" style="color:#aaa; margin-top:5px;">Find all 6 matching pairs to earn <b>+25 JCoins</b>!</p>' +
+        '<div class="mem-grid" id="mem-board"></div>';
+
+      const board = document.getElementById('mem-board');
+      deck.forEach(function(symbol) {
+        const card = document.createElement('div');
+        card.className = 'mem-card';
+        card.textContent = '?';
+        card.onclick = function() {
+          if (lock || card.dataset.open === 'true') return;
+          card.textContent = symbol;
+          card.dataset.open = 'true';
+          flipped.push({ card, symbol });
+
+          if (flipped.length === 2) {
+            lock = true;
+            if (flipped[0].symbol === flipped[1].symbol) {
+              matched++;
+              flipped = [];
+              lock = false;
+              if (matched === icons.length) {
+                jcoins += 25;
+                saveState();
+                document.getElementById('mem-status').innerHTML = '🎉 Board Cleared! <b>+25 JCoins!</b>';
+              }
+            } else {
+              setTimeout(function() {
+                flipped[0].card.textContent = '?';
+                flipped[0].card.dataset.open = 'false';
+                flipped[1].card.textContent = '?';
+                flipped[1].card.dataset.open = 'false';
+                flipped = [];
+                lock = false;
+              }, 650);
+            }
+          }
+        };
+        board.appendChild(card);
+      });
+    };
+
+    document.getElementById('play-dodge').onclick = function() {
+      cleanupGame();
+      stage.style.display = 'block';
+      stage.innerHTML =
+        '<h3>🚀 Astro Dodge — Survived: <span id="ad-sec">0</span>s | Earned: <span id="ad-score">0</span> JCoins</h3>' +
+        '<canvas id="ad-canvas" width="450" height="350"></canvas>';
+
+      const canvas = document.getElementById('ad-canvas');
+      const ctx = canvas.getContext('2d');
+      let playerX = 225;
+      let rocks = [];
+      let seconds = 0;
+      let running = true;
+
+      canvas.onmousemove = function(e) {
+        const rect = canvas.getBoundingClientRect();
+        playerX = Math.max(15, Math.min(canvas.width - 15, e.clientX - rect.left));
+      };
+
+      const secTimer = setInterval(function() {
+        if (!running) return;
+        seconds++;
+        jcoins += 1;
+        saveState();
+        const sEl = document.getElementById('ad-sec');
+        const scEl = document.getElementById('ad-score');
+        if (sEl) sEl.textContent = seconds;
+        if (scEl) scEl.textContent = seconds;
+      }, 1000);
+
+      let animId;
+      function update() {
+        if (!running) return;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        if (Math.random() < 0.08 + seconds * 0.004) {
+          rocks.push({
+            x: Math.random() * (canvas.width - 20) + 10,
+            y: -15,
+            r: 10 + Math.random() * 10,
+            speed: 3 + Math.random() * 3 + seconds * 0.1
+          });
+        }
+
+        ctx.fillStyle = themes[activeTheme].accent;
+        ctx.beginPath();
+        ctx.moveTo(playerX, canvas.height - 35);
+        ctx.lineTo(playerX - 14, canvas.height - 12);
+        ctx.lineTo(playerX + 14, canvas.height - 12);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = '#aaa';
+        for (let i = rocks.length - 1; i >= 0; i--) {
+          const r = rocks[i];
+          r.y += r.speed;
+          ctx.beginPath();
+          ctx.arc(r.x, r.y, r.r, 0, Math.PI * 2);
+          ctx.fill();
+
+          if (Math.hypot(r.x - playerX, r.y - (canvas.height - 22)) < r.r + 10) {
+            running = false;
+            clearInterval(secTimer);
+            ctx.fillStyle = 'rgba(0,0,0,0.8)';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.fillStyle = '#ffd700';
+            ctx.font = '22px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText('Crashed! Earned ' + seconds + ' JCoins!', canvas.width / 2, canvas.height / 2);
+            return;
+          }
+          if (r.y > canvas.height + 20) rocks.splice(i, 1);
+        }
+
+        animId = requestAnimationFrame(update);
+      }
+      update();
+
+      activeCleanup = function() {
+        running = false;
+        clearInterval(secTimer);
+        cancelAnimationFrame(animId);
+      };
+    };
   }
 
-  // PERSONALIZE / STORE SECTION
   function renderStore() {
-    let cardsHTML = '';
+    let themeCardsHTML = '';
     for (const [id, theme] of Object.entries(themes)) {
       const isOwned = ownedThemes.includes(id);
       const isActive = activeTheme === id;
       let btnHTML = '';
 
       if (isActive) {
-        btnHTML = `<button class="action-btn" style="background:#444; color:#fff;" disabled>Equipped ✓</button>`;
+        btnHTML = '<button class="action-btn" style="background:#444; color:#fff;" disabled>Equipped ✓</button>';
       } else if (isOwned) {
-        btnHTML = `<button class="action-btn" onclick="window.equipJperaTheme('${id}')">Equip Theme</button>`;
+        btnHTML = '<button class="action-btn" onclick="window.equipJperaTheme(\'' + id + '\')">Equip Theme</button>';
       } else {
-        btnHTML = `<button class="action-btn" onclick="window.buyJperaTheme('${id}')">Buy for ${theme.cost} 🪙</button>`;
+        btnHTML = '<button class="action-btn" onclick="window.buyJperaTheme(\'' + id + '\')">Buy for ' + theme.cost + ' 🪙</button>';
       }
 
-      cardsHTML += `
-        <div class="card" style="border-color: ${theme.accent};">
-          <div>
-            <div style="width:100%; height:24px; background:${theme.accent}; border-radius:6px; margin-bottom:10px;"></div>
-            <h3>${theme.name}</h3>
-            <p>${isOwned ? 'Unlocked' : `Cost: ${theme.cost} JCoins`}</p>
-          </div>
-          ${btnHTML}
-        </div>
-      `;
+      themeCardsHTML +=
+        '<div class="card" style="border-color: ' + theme.accent + ';">' +
+          '<div>' +
+            '<span class="badge-tag">' + theme.tag + '</span>' +
+            '<div style="width:100%; height:22px; background:' + theme.accent + '; border-radius:6px; margin-bottom:10px;"></div>' +
+            '<h3>' + theme.name + '</h3>' +
+            '<p>' + (isOwned ? 'Unlocked' : 'Cost: ' + theme.cost + ' JCoins') + '</p>' +
+          '</div>' +
+          btnHTML +
+        '</div>';
     }
 
-    contentDiv.innerHTML = `
-      <div class="section-view">
-        <h2 class="section-title">🎨 Personalize Jpera</h2>
-        <p>Spend your hard-earned <b>JCoins</b> to customize Jpera's colors and neon accents.</p>
-        <div class="grid">${cardsHTML}</div>
-      </div>
-    `;
+    let cursorCardsHTML = '';
+    for (const [id, cur] of Object.entries(cursors)) {
+      const isOwned = ownedCursors.includes(id);
+      const isActive = activeCursor === id;
+      let btnHTML = '';
+
+      if (isActive) {
+        btnHTML = '<button class="action-btn" style="background:#444; color:#fff;" disabled>Equipped ✓</button>';
+      } else if (isOwned) {
+        btnHTML = '<button class="action-btn" onclick="window.equipJperaCursor(\'' + id + '\')">Equip Cursor</button>';
+      } else {
+        btnHTML = '<button class="action-btn" onclick="window.buyJperaCursor(\'' + id + '\')">Buy for ' + cur.cost + ' 🪙</button>';
+      }
+
+      cursorCardsHTML +=
+        '<div class="card" style="cursor:' + cur.css + ';">' +
+          '<div>' +
+            '<span class="badge-tag">Matches: ' + cur.match + '</span>' +
+            '<h3>🖱️ ' + cur.name + '</h3>' +
+            '<p style="margin-top:4px;">Hover this card to preview cursor • ' + (isOwned ? 'Unlocked' : cur.cost + ' JCoins') + '</p>' +
+          '</div>' +
+          btnHTML +
+        '</div>';
+    }
+
+    contentDiv.innerHTML =
+      '<div class="section-view">' +
+        '<h2 class="section-title">🎨 Creator Personalization</h2>' +
+        '<p>Customize your browser with YouTuber & Streamer themes, custom backgrounds, and matching cursors.</p>' +
+        '<h3 class="sub-title">🖼️ Custom Browser Background (Free)</h3>' +
+        '<div class="card" style="flex-direction:row; flex-wrap:wrap; align-items:center;">' +
+          '<input type="text" id="bg-url-input" class="j-input" placeholder="Paste image URL (https://...) or CSS color/gradient..." value="' + customBg.replace(/"/g, '&quot;') + '" />' +
+          '<input type="color" id="bg-color-picker" value="#120918" title="Pick a solid background color" style="width:42px; height:36px; border:none; background:none;" />' +
+          '<button class="action-btn" id="apply-bg-btn">Apply Background</button>' +
+          '<button class="action-btn" id="reset-bg-btn" style="background:#444; color:#fff;">Reset</button>' +
+        '</div>' +
+        '<h3 class="sub-title">🎬 YouTuber & Streamer Themes</h3>' +
+        '<div class="grid">' + themeCardsHTML + '</div>' +
+        '<h3 class="sub-title">🖱️ Matching Custom Cursors</h3>' +
+        '<div class="grid">' + cursorCardsHTML + '</div>' +
+      '</div>';
+
+    document.getElementById('bg-color-picker').oninput = function(e) {
+      document.getElementById('bg-url-input').value = e.target.value;
+    };
+    document.getElementById('apply-bg-btn').onclick = function() {
+      customBg = document.getElementById('bg-url-input').value.trim();
+      saveState();
+    };
+    document.getElementById('reset-bg-btn').onclick = function() {
+      customBg = '';
+      saveState();
+    };
   }
 
-  window.buyJperaTheme = (id) => {
+  window.buyJperaTheme = function(id) {
     const cost = themes[id].cost;
     if (jcoins >= cost) {
       jcoins -= cost;
       ownedThemes.push(id);
       activeTheme = id;
       saveState();
-      renderStore();
     } else {
-      alert(`Not enough JCoins! You need ${cost - jcoins} more JCoins. Play games in the Arcade!`);
+      alert('Not enough JCoins! You need ' + (cost - jcoins) + ' more JCoins.');
     }
   };
 
-  window.equipJperaTheme = (id) => {
+  window.equipJperaTheme = function(id) {
     activeTheme = id;
     saveState();
-    renderStore();
   };
 
-  // Initialize
+  window.buyJperaCursor = function(id) {
+    const cost = cursors[id].cost;
+    if (jcoins >= cost) {
+      jcoins -= cost;
+      ownedCursors.push(id);
+      activeCursor = id;
+      saveState();
+    } else {
+      alert('Not enough JCoins! You need ' + (cost - jcoins) + ' more JCoins.');
+    }
+  };
+
+  window.equipJperaCursor = function(id) {
+    activeCursor = id;
+    saveState();
+  };
+
   applyThemeStyles();
   renderSection();
 })();
-
+    document.getElementById("greeting").innerText = "Hello from JavaScript!";
   </script>
 </body>
 </html>
